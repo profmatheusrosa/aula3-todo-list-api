@@ -11,6 +11,37 @@ import java.time.LocalDate;
 import java.util.HashSet;
 import java.util.Set;
 
+/**
+ * Classe que representa uma FASE (Phase) dentro de uma Action.
+ * 
+ * Uma Phase é uma etapa de uma Action maior.
+ * 
+ * EXEMPLO:
+ * Action: "Construir Casa"
+ *   Phase 1: "Fundação" (custo: R$ 50.000, responsável: Engenheiro A)
+ *   Phase 2: "Estrutura" (custo: R$ 100.000, responsável: Engenheiro B)
+ *   Phase 3: "Acabamento" (custo: R$ 80.000, responsável: Engenheiro C)
+ * 
+ * RELACIONAMENTOS:
+ * 
+ * 1. @ManyToOne private Action action:
+ *    - Muitas Phases pertencem a uma Action
+ *    - optional = false: Phase SEMPRE precisa ter uma Action
+ *    - @JsonBackReference: Evita loop infinito no JSON (lado oposto de @JsonManagedReference)
+ * 
+ * 2. @ManyToMany private Set<Employee> participants:
+ *    - Uma Phase pode ter muitos participantes
+ *    - Cria tabela intermediária "phase_participants"
+ * 
+ * DIFERENÇA ENTRE DATAS:
+ * - startDate: Quando a fase começou
+ * - plannedEndDate: Quando deveria terminar (planejado)
+ * - effectiveEndDate: Quando realmente terminou (pode ser diferente do planejado)
+ * 
+ * CUSTO:
+ * - cost: Custo individual desta fase
+ * - O custo total da Action é a soma de todos os custos das fases
+ */
 @Entity
 @Data
 @NoArgsConstructor

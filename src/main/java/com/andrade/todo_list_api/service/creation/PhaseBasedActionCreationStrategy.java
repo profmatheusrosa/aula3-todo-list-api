@@ -9,6 +9,43 @@ import lombok.AllArgsConstructor;
 import org.springframework.stereotype.Component;
 
 
+/**
+ * ESTRATÉGIA DE CRIAÇÃO COM FASES - Para ações COM fases
+ * 
+ * Esta estratégia é usada quando a requisição CONTÉM fases.
+ * 
+ * QUANDO É USADA:
+ * - ActionCreateRequest.getPhases() != null
+ * - E ActionCreateRequest.getPhases() não está vazio
+ * 
+ * O QUE FAZ:
+ * 1. Cria a Action
+ * 2. Converte cada PhaseCreateRequest em Phase
+ * 3. Associa cada Phase à Action
+ * 4. Chama ActionAggregationService para CALCULAR TOTAIS:
+ *    - totalCost: Soma dos custos das fases
+ *    - startDate: Menor data de início das fases
+ *    - plannedEndDate: Maior data planejada das fases
+ *    - effectiveEndDate: Maior data efetiva das fases
+ * 5. Retorna Action criada com fases e totais calculados
+ * 
+ * EXEMPLO:
+ * Request:
+ * {
+ *   "name": "Desenvolver Sistema",
+ *   "phases": [
+ *     { "name": "Análise", "cost": 5000, "startDate": "2025-01-01" },
+ *     { "name": "Desenvolvimento", "cost": 15000, "startDate": "2025-01-15" }
+ *   ]
+ * }
+ * 
+ * Action criada:
+ * - name: "Desenvolver Sistema"
+ * - totalCost: 20000 (5000 + 15000) ← CALCULADO
+ * - startDate: 2025-01-01 (menor) ← CALCULADO
+ * - plannedEndDate: 2025-01-15 (maior) ← CALCULADO
+ * - phases: [Phase("Análise"), Phase("Desenvolvimento")]
+ */
 @AllArgsConstructor
 @Component
 public class PhaseBasedActionCreationStrategy implements ActionCreationStrategy {

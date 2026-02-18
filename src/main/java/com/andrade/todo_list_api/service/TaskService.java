@@ -17,6 +17,44 @@ import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.stream.Collectors;
 
+/**
+ * SERVICE DE TAREFAS - Camada de Lógica de Negócio
+ * 
+ * Esta classe contém TODA a lógica de negócio relacionada a tarefas.
+ * 
+ * O QUE É UM SERVICE?
+ * - Camada intermediária entre Controller e Repository
+ * - Contém regras de negócio, validações, cálculos
+ * - NÃO conhece HTTP (isso é responsabilidade do Controller)
+ * - NÃO conhece SQL (isso é responsabilidade do Repository)
+ * 
+ * RESPONSABILIDADES DESTE SERVICE:
+ * 
+ * 1. VALIDAÇÕES:
+ *    - Verifica se o dono existe
+ *    - Valida formato de data
+ *    - Verifica conflitos de agenda
+ * 
+ * 2. REGRAS DE NEGÓCIO:
+ *    - Visibilidade: tarefa pública vs privada
+ *    - Permissões: só dono pode atualizar/deletar
+ *    - Conflitos: não permite duas tarefas no mesmo horário
+ * 
+ * 3. TRANSFORMAÇÕES:
+ *    - Converte TaskDTO → Task (entidade)
+ *    - Converte Task → TaskResponse (DTO de resposta)
+ * 
+ * INJEÇÃO DE DEPENDÊNCIA:
+ * - @RequiredArgsConstructor (Lombok): Cria construtor com todos os campos final
+ * - Spring injeta automaticamente TaskRepository e UserRepository
+ * 
+ * MÉTODOS PRINCIPAIS:
+ * - create(): Cria tarefa com validações
+ * - listVisible(): Lista tarefas visíveis para um usuário
+ * - update(): Atualiza tarefa (só dono)
+ * - delete(): Deleta tarefa (só dono)
+ * - share(): Compartilha tarefa com outros usuários
+ */
 @Service
 @RequiredArgsConstructor
 public class TaskService {
@@ -25,7 +63,8 @@ public class TaskService {
     private final UserRepository userRepository;
 
     private LocalDateTime parseDueDate(String s) {
-        if (s == null) return null;
+        if (s == null)
+            return null;
         try {
             return LocalDateTime.parse(s);
         } catch (DateTimeParseException ex) {
@@ -46,18 +85,64 @@ public class TaskService {
         return r;
     }
 
-    // list tasks visible to user: public + owner own + tasks where user is participant
+    /**
+     * Lista tarefas VISÍVEIS para um usuário específico.
+     * 
+     * REGRAS DE VISIBILIDADE:
+     * Uma tarefa é visível se:
+     * 1. É pública (isPublic = true) → qualquer um pode ver
+     * 2. O usuário é o DONO da tarefa
+     * 3. O usuário é PARTICIPANTE da tarefa
+     * 
+     * EXEMPLO:
+     * - Tarefa 1: pública → visível para todos
+     * - Tarefa 2: privada, dono = João → visível só para João
+     * - Tarefa 3: privada, participantes = [Maria, Pedro] → visível para Maria e Pedro
+     * 
+     * @param userId ID do usuário que está fazendo a requisição
+     * @return Lista de TaskResponse com tarefas visíveis para o usuário
+     */
     public List<TaskResponse> listVisible(Long userId) {
         List<Task> all = taskRepository.findAll();
         return all.stream().filter(t -> {
-            if (t.isPublic()) return true;
-            if (t.getOwner() != null && t.getOwner().getId().equals(userId)) return true;
+            if (t.isPublic())
+                return true;
+            if (t.getOwner() != null && t.getOwner().getId().equals(userId))
+                return true;
             return t.getParticipants().stream().anyMatch(u -> u.getId().equals(userId));
         }).map(this::toResponse).collect(Collectors.toList());
     }
 
+    /**
+     * Cria uma nova tarefa com validações e regras de negócio.
+     * 
+     * FLUXO DE EXECUÇÃO:
+     * 1. Valida se o dono existe no banco
+     * 2. Cria objeto Task a partir do DTO
+     * 3. Adiciona participantes (se fornecidos)
+     * 4. Verifica CONFLITOS DE AGENDA:
+     *    - Não permite duas tarefas no mesmo horário (dueDate) para o mesmo usuário
+     *    - Verifica conflitos para o dono
+     *    - Verifica conflitos para cada participante
+     * 5. Salva no banco
+     * 6. Retorna TaskResponse (DTO de resposta)
+     * 
+     * VALIDAÇÕES:
+     * - Dono deve existir (senão lança exceção 400 Bad Request)
+     * - Data deve estar no formato ISO-8601 (ex: 2025-12-01T15:30)
+     * - Status deve ser válido (TODO, DOING, DONE)
+     * 
+     * CONFLITOS DE AGENDA:
+     * Se duas tarefas têm o mesmo dueDate para o mesmo usuário (dono ou participante),
+     * lança exceção 409 Conflict.
+     * 
+     * @param dto DTO com dados da tarefa a ser criada
+     * @return TaskResponse com a tarefa criada
+     * @throws ResponseStatusException se dono não existe ou há conflito de agenda
+     */
     public TaskResponse create(TaskDTO dto) {
-        // validate owner exists
+        // Valida se o dono existe no banco
+        // orElseThrow: se não encontrar, lança exceção
         User owner = userRepository.findById(dto.getOwnerId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "owner not found"));
 
@@ -76,13 +161,15 @@ public class TaskService {
             }
         }
 
-        // check conflicts
+        // Verifica conflitos de agenda antes de salvar
+        // Não permite duas tarefas no mesmo horário para o mesmo usuário
         if (t.getDueDate() != null) {
             for (Long pid : t.getParticipants().stream().map(User::getId).toList()) {
                 List<Task> userTasks = taskRepository.findByOwnerIdOrParticipantsId(pid, pid);
                 for (Task existing : userTasks) {
                     if (existing.getDueDate() != null && existing.getDueDate().equals(t.getDueDate())) {
-                        throw new ResponseStatusException(HttpStatus.CONFLICT, "Conflito de agenda para usuário " + pid);
+                        throw new ResponseStatusException(HttpStatus.CONFLICT,
+                                "Conflito de agenda para usuário " + pid);
                     }
                 }
             }
@@ -106,7 +193,8 @@ public class TaskService {
         if (!t.isPublic()) {
             boolean ok = (t.getOwner() != null && t.getOwner().getId().equals(requesterId))
                     || t.getParticipants().stream().anyMatch(u -> u.getId().equals(requesterId));
-            if (!ok) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "not allowed to view task");
+            if (!ok)
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "not allowed to view task");
         }
         return toResponse(t);
     }
@@ -139,15 +227,19 @@ public class TaskService {
             for (Long pid : t.getParticipants().stream().map(User::getId).toList()) {
                 List<Task> userTasks = taskRepository.findByOwnerIdOrParticipantsId(pid, pid);
                 for (Task existing : userTasks) {
-                    if (!existing.getId().equals(t.getId()) && existing.getDueDate() != null && existing.getDueDate().equals(t.getDueDate())) {
-                        throw new ResponseStatusException(HttpStatus.CONFLICT, "Conflito de agenda para usuário " + pid);
+                    if (!existing.getId().equals(t.getId()) && existing.getDueDate() != null
+                            && existing.getDueDate().equals(t.getDueDate())) {
+                        throw new ResponseStatusException(HttpStatus.CONFLICT,
+                                "Conflito de agenda para usuário " + pid);
                     }
                 }
             }
             // owner
-            List<Task> ownerTasks = taskRepository.findByOwnerIdOrParticipantsId(t.getOwner().getId(), t.getOwner().getId());
+            List<Task> ownerTasks = taskRepository.findByOwnerIdOrParticipantsId(t.getOwner().getId(),
+                    t.getOwner().getId());
             for (Task existing : ownerTasks) {
-                if (!existing.getId().equals(t.getId()) && existing.getDueDate() != null && existing.getDueDate().equals(t.getDueDate())) {
+                if (!existing.getId().equals(t.getId()) && existing.getDueDate() != null
+                        && existing.getDueDate().equals(t.getDueDate())) {
                     throw new ResponseStatusException(HttpStatus.CONFLICT, "Conflito de agenda para owner");
                 }
             }
@@ -174,10 +266,20 @@ public class TaskService {
         }
         for (Long pid : participantIds) {
             userRepository.findById(pid).ifPresent(u -> {
-                if (!t.getParticipants().contains(u)) t.getParticipants().add(u);
+                if (!t.getParticipants().contains(u))
+                    t.getParticipants().add(u);
             });
         }
         Task saved = taskRepository.save(t);
         return toResponse(saved);
+    }
+
+    // Compatibility methods for TaskController
+    public List<Task> getAllTasks() {
+        return taskRepository.findAll();
+    }
+
+    public Task createTask(Task task) {
+        return taskRepository.save(task);
     }
 }
